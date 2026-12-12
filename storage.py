@@ -10,8 +10,10 @@ The rest of the app only talks to the `store` object, so it does not care
 which one is used.
 """
 
+import base64
 import hmac
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,6 +28,7 @@ TRADE_COLUMNS = [
 NUMERIC_COLUMNS = ["entry", "stop", "exit", "risk_pct", "r_multiple", "result_pct"]
 NOTE_COLUMNS = ["date", "fedwatch", "cot", "view"]
 POSTMORTEM_MARK = "## 7. Post-mortem"
+IMAGE_REF = re.compile(r"!\[([^\]]*)\]\((images/[^)]+)\)")
 
 
 class StorageError(Exception):
@@ -96,6 +99,32 @@ class LocalStore:
 
     def has_postmortem(self) -> bool:
         return any(POSTMORTEM_MARK in self.read_memo(n) for n in self.memo_names())
+
+    # chart screenshots (saved in memos/images/ and linked inside the memo file)
+    def add_memo_images(self, name: str, images: list):
+        """images: list of (caption, jpeg_bytes)."""
+        img_dir = self.memo_dir / "images"
+        img_dir.mkdir(exist_ok=True)
+        stem = name.removesuffix(".md")
+        count = len(list(img_dir.glob(f"{stem}-*.jpg")))
+        lines = []
+        for i, (caption, data) in enumerate(images, start=count + 1):
+            fname = f"{stem}-{i}.jpg"
+            (img_dir / fname).write_bytes(data)
+            clean = re.sub(r"[\[\]\n\r]", " ", caption).strip() or f"Chart {i}"
+            lines.append(f"![{clean}](images/{fname})")
+        text = self.read_memo(name)
+        if "## Charts" not in text:
+            text += "\n## Charts\n"
+        self.save_memo(name, text.rstrip("\n") + "\n" + "\n".join(lines) + "\n")
+
+    def memo_images(self, name: str) -> list:
+        out = []
+        for caption, rel in IMAGE_REF.findall(self.read_memo(name)):
+            path = self.memo_dir / rel
+            if path.exists():
+                out.append((caption, path.read_bytes()))
+        return out
 
     # daily notes
     def read_notes(self) -> pd.DataFrame:
@@ -202,6 +231,20 @@ class SupabaseStore:
             "select": "name", "content": f"ilike.*{POSTMORTEM_MARK}*", "limit": 1,
         })
         return bool(rows)
+
+    # chart screenshots (stored as text inside the memo_images table)
+    def add_memo_images(self, name: str, images: list):
+        for caption, data in images:
+            self._call("POST", "memo_images", body={
+                "memo_name": name, "caption": caption,
+                "data": base64.b64encode(data).decode("ascii"),
+            }, prefer="return=minimal")
+
+    def memo_images(self, name: str) -> list:
+        rows = self._select("memo_images", {
+            "select": "caption,data", "memo_name": f"eq.{name}", "order": "id.asc",
+        })
+        return [(r["caption"] or "", base64.b64decode(r["data"])) for r in rows]
 
     # daily notes
     def read_notes(self) -> pd.DataFrame:

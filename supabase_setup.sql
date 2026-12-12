@@ -22,6 +22,14 @@ create table if not exists memos (
   updated_at timestamptz default now()
 );
 
+create table if not exists memo_images (
+  id bigint generated always as identity primary key,
+  memo_name text not null,
+  caption text,
+  data text not null,
+  created_at timestamptz default now()
+);
+
 create table if not exists daily_notes (
   id bigint generated always as identity primary key,
   "date" date,
@@ -38,6 +46,7 @@ create table if not exists settings (
 -- Row level security ON with no public policies = the public (anon) key can't read or write.
 alter table trades enable row level security;
 alter table memos enable row level security;
+alter table memo_images enable row level security;
 alter table daily_notes enable row level security;
 alter table settings enable row level security;
 

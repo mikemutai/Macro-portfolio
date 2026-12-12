@@ -9,6 +9,7 @@ can be committed to GitHub.
 
 import calendar
 import io
+import re
 from datetime import date
 from pathlib import Path
 
@@ -355,6 +356,54 @@ def line_chart(series: pd.Series, title: str):
 # ---------------------------------------------------------------
 # Memo helpers
 # ---------------------------------------------------------------
+# ---------------------------------------------------------------
+# Memo screenshots
+# ---------------------------------------------------------------
+MAX_SHOTS = 6
+SHOT_TYPES = ["png", "jpg", "jpeg", "webp"]
+
+
+def prepare_image(uploaded) -> bytes:
+    """Shrink a screenshot and save it as JPEG so it stays small."""
+    from PIL import Image
+
+    img = Image.open(uploaded)
+    img.thumbnail((1800, 1800))
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=88, optimize=True)
+    return buf.getvalue()
+
+
+def collect_shots(files, captions_text: str) -> list:
+    """Turn uploaded files plus a caption-per-line box into (caption, bytes) pairs."""
+    files = list(files or [])
+    if len(files) > MAX_SHOTS:
+        st.warning(f"Only the first {MAX_SHOTS} screenshots were used.")
+        files = files[:MAX_SHOTS]
+    lines = [c.strip() for c in (captions_text or "").splitlines()]
+    shots = []
+    for i, f in enumerate(files):
+        caption = lines[i] if i < len(lines) and lines[i] else f"Chart {i + 1}"
+        shots.append((caption, prepare_image(f)))
+    return shots
+
+
+@st.cache_data(ttl=600)
+def cached_images(store_name: str, memo_name: str) -> list:
+    return store.memo_images(memo_name)
+
+
+def show_memo(name: str, content: str):
+    """Show a memo's text, then its chart screenshots."""
+    text = re.sub(r"^!\[[^\]]*\]\(images/[^)]+\)\s*$", "", content, flags=re.M)
+    text = text.replace("\n## Charts\n", "\n")
+    st.markdown(text)
+    for caption, data in cached_images(store.name, name):
+        st.image(data, caption=caption)
+
+
 def build_memo(f: dict) -> str:
     return f"""# Macro Trade Memo: {f['instrument']} ({f['direction']})
 
@@ -701,6 +750,14 @@ def page_memo_builder():
             why_instrument = st.text_input("Why this instrument (spot / futures / options)?")
             wrong_if = st.text_area("What would prove me wrong?")
 
+            shots_files = st.file_uploader(
+                "Chart screenshots (optional)", type=SHOT_TYPES, accept_multiple_files=True,
+                help="In TradingView, click the camera icon above the chart and choose Save image.",
+            )
+            shots_captions = st.text_area(
+                "Captions, one per line in the same order as the images (optional)", height=80,
+            )
+
             if st.form_submit_button("Save memo", type="primary"):
                 fields = dict(
                     instrument=instrument, direction=direction, horizon=horizon,
@@ -713,8 +770,12 @@ def page_memo_builder():
                 safe = instrument.replace("/", "").replace(" ", "").lower()
                 name = f"{memo_date}-{safe}.md"
                 store.save_memo(name, build_memo(fields))
+                shots = collect_shots(shots_files, shots_captions)
+                if shots:
+                    store.add_memo_images(name, shots)
+                    cached_images.clear()
                 onboarding_status.clear()
-                st.success(f"Saved {name}")
+                st.success(f"Saved {name}" + (f" with {len(shots)} screenshot(s)" if shots else ""))
 
     with tab_post:
         names = store.memo_names()
@@ -724,7 +785,26 @@ def page_memo_builder():
             pick = st.selectbox("Memo", names)
             text = store.read_memo(pick)
             with st.container(border=True):
-                st.markdown(text)
+                show_memo(pick, text)
+
+            with st.container(border=True):
+                style.card_title("Add screenshots")
+                st.caption("For example, an 'after' chart showing how the trade played out.")
+                n = st.session_state.get("shot_round", 0)
+                more_files = st.file_uploader(
+                    "Chart screenshots", type=SHOT_TYPES, accept_multiple_files=True,
+                    key=f"pm_shots_{n}",
+                )
+                more_captions = st.text_area(
+                    "Captions, one per line in the same order (optional)", height=80,
+                    key=f"pm_caps_{n}",
+                )
+                if st.button("Add screenshots") and more_files:
+                    store.add_memo_images(pick, collect_shots(more_files, more_captions))
+                    cached_images.clear()
+                    st.session_state["shot_round"] = n + 1
+                    st.rerun()
+
             result = st.text_area(
                 "What happened, and what did I learn? (3 sentences is enough)"
             )
@@ -815,7 +895,7 @@ def page_portfolio():
         st.info("No memos yet." + (" Write your first one in the Memo Builder." if is_owner() else ""))
     for name, content in memos:
         with st.expander(name.removesuffix(".md")):
-            st.markdown(content)
+            show_memo(name, content)
 
 
 PAGES = {

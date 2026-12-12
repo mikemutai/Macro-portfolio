@@ -12,7 +12,7 @@ your own record on GitHub.
 - **Dashboard:** your results first, then the detail. Four headline numbers sit at the top (net return, average R, win rate, max drawdown). Below them are widgets you can choose and reorder: account growth, net daily P&L bars, a win-rate ring, a profit factor gauge, a discipline score radar, a daily results calendar, return by instrument, a cumulative comparison across instruments, drawdown, R-result distribution and recent trades. Your layout is remembered.
 - **Get started checklist:** a short guide on the dashboard for first-time users. It disappears once you have saved notes, a memo, a trade and a post-mortem.
 - **Daily Screen:** 10Y TIPS real yield, 2Y/10Y Treasuries, S&P 500, gold futures and the dollar index as cards and charts, plus notes for FedWatch odds and COT positioning.
-- **Memo Builder:** a guided form that saves a trade memo (thesis, what is priced in, cross-asset check, trade plan, invalidation) and lets you add a post-mortem after the event.
+- **Memo Builder:** a guided form that saves a trade memo (thesis, what is priced in, cross-asset check, trade plan, invalidation) and lets you add a post-mortem after the event. You can attach chart screenshots (for example from TradingView) when writing a memo, and add 'after' screenshots later. Images are shrunk automatically.
 - **Trade Log:** records each trade and calculates its R-multiple (profit divided by the amount risked).
 - **Portfolio:** a clean public-facing page with your key stats and all your memos.
 
@@ -50,6 +50,8 @@ By default the app saves to files on your computer. Streamlit's free hosting era
 If Supabase keys are set but `owner_password` is missing, the app stays locked for everyone, so strangers can never edit your data.
 
 ## Where your data is saved
+Chart screenshots: running locally, they are saved in `memos/images/` and linked inside each memo file, so they show up when the memo is viewed on GitHub. Pushing them to a public repo makes them public. Hosted with Supabase, they are stored in the `memo_images` table.
+
 Running locally: memos go in `memos/` and trades in `data/trade_log.csv`. These files only reach GitHub when you commit and push them, so keep your real record in your own personal repo, not a public template.
 Hosted with Supabase: everything is saved in your database and survives restarts.
 
