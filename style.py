@@ -54,6 +54,12 @@ div[data-testid="stVerticalBlockBorderWrapper"] {{
     font-size: 0.9rem;
 }}
 button[kind="primary"], .stButton > button {{ border-radius: 10px; }}
+
+@media (max-width: 640px) {{
+    .block-container {{ padding: 1rem 0.8rem 2rem 0.8rem; }}
+    .kpi-value {{ font-size: 1.5rem; }}
+    .page-title {{ font-size: 1.4rem; }}
+}}
 </style>
 """
 

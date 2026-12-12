@@ -9,6 +9,7 @@ can be committed to GitHub.
 
 import calendar
 import io
+import json
 from datetime import date
 from pathlib import Path
 
@@ -28,6 +29,7 @@ DATA_DIR.mkdir(exist_ok=True)
 
 TRADE_LOG = DATA_DIR / "trade_log.csv"
 DAILY_NOTES = DATA_DIR / "daily_notes.csv"
+SETTINGS = DATA_DIR / "dashboard.json"
 
 TRADE_COLUMNS = [
     "date", "instrument", "direction", "entry", "stop", "exit",
@@ -114,7 +116,7 @@ def demo_trades() -> pd.DataFrame:
             "direction": rng.choice(["Long", "Short"]),
             "entry": 0.0, "stop": 0.0, "exit": 0.0,
             "risk_pct": 0.5, "r_multiple": r, "result_pct": r * 0.5,
-            "memo": "", "notes": "demo",
+            "memo": "demo-memo.md" if rng.random() < 0.6 else "", "notes": "demo",
         })
     return pd.DataFrame(rows, columns=TRADE_COLUMNS)
 
@@ -271,6 +273,94 @@ def r_distribution_chart(trades: pd.DataFrame):
     return style.style_fig(fig, 260)
 
 
+def net_daily_chart(trades: pd.DataFrame):
+    daily = trades.groupby(trades["date"].dt.normalize())["result_pct"].sum()
+    fig = go.Figure(go.Bar(
+        x=daily.index, y=daily.values,
+        marker_color=[style.GREEN if v >= 0 else style.RED for v in daily.values],
+        hovertemplate="%{x|%d %b %Y}<br>%{y:+.2f}%<extra></extra>",
+    ))
+    fig.add_hline(y=0, line_color=style.BORDER)
+    return style.style_fig(fig, 300)
+
+
+def gauge_chart(stats: dict):
+    pf = stats["profit_factor"]
+    value = 3.0 if pf is None else pf
+    fig = go.Figure(go.Indicator(
+        mode="gauge+number", value=value,
+        number=dict(valueformat=".2f", font=dict(color=style.TEXT, size=34)),
+        gauge=dict(
+            axis=dict(range=[0, 3], tickcolor=style.MUTED, tickfont=dict(color=style.MUTED)),
+            bar=dict(color=style.PURPLE, thickness=0.28),
+            bgcolor="rgba(0,0,0,0)", borderwidth=0,
+            steps=[
+                dict(range=[0, 1], color="rgba(240,82,79,0.25)"),
+                dict(range=[1, 2], color="rgba(138,148,166,0.18)"),
+                dict(range=[2, 3], color="rgba(34,197,94,0.25)"),
+            ],
+            threshold=dict(line=dict(color=style.TEXT, width=2), thickness=0.8, value=1),
+        ),
+    ))
+    return style.style_fig(fig, 230)
+
+
+def discipline_score(trades: pd.DataFrame, s: dict):
+    """My own 0-100 blend of six habits. It is a guide, not an industry standard."""
+    pf = s["profit_factor"]
+    pf_score = 100 if pf is None else min(pf / 3, 1) * 100
+    if s["avg_win"] <= 0:
+        payoff = 0
+    elif s["avg_loss"] == 0:
+        payoff = 100
+    else:
+        payoff = min((s["avg_win"] / abs(s["avg_loss"])) / 3, 1) * 100
+    dd_score = max(0.0, 100 - abs(s["max_drawdown"]) / 10 * 100)
+    monthly = trades.groupby(trades["date"].dt.to_period("M"))["result_pct"].sum()
+    consistency = (monthly > 0).mean() * 100
+    memo_cov = (trades["memo"].fillna("").astype(str).str.strip() != "").mean() * 100
+    scores = {
+        "Win rate": s["win_rate"],
+        "Profit factor": pf_score,
+        "Win/loss size": payoff,
+        "Drawdown control": dd_score,
+        "Consistency": consistency,
+        "Memo coverage": memo_cov,
+    }
+    return scores, sum(scores.values()) / len(scores)
+
+
+def radar_chart(scores: dict):
+    labels, values = list(scores), list(scores.values())
+    fig = go.Figure(go.Scatterpolar(
+        r=values + values[:1], theta=labels + labels[:1], fill="toself",
+        line=dict(color=style.PURPLE, width=2), fillcolor="rgba(124,92,255,0.25)",
+        hovertemplate="%{theta}: %{r:.0f}<extra></extra>",
+    ))
+    fig.update_layout(polar=dict(
+        bgcolor="rgba(0,0,0,0)",
+        radialaxis=dict(range=[0, 100], showticklabels=False, gridcolor=style.GRID, linecolor=style.GRID),
+        angularaxis=dict(gridcolor=style.GRID, linecolor=style.GRID),
+    ))
+    style.style_fig(fig, 290)
+    fig.update_layout(margin=dict(l=50, r=50, t=20, b=20))
+    return fig
+
+
+def cumulative_instrument_chart(trades: pd.DataFrame):
+    palette = [style.PURPLE, style.GREEN, "#F5B544", "#38BDF8", style.RED, "#E879F9"]
+    fig = go.Figure()
+    for i, (name, g) in enumerate(trades.sort_values("date").groupby("instrument")):
+        fig.add_trace(go.Scatter(
+            x=g["date"], y=g["result_pct"].cumsum(), mode="lines", name=name,
+            line=dict(color=palette[i % len(palette)], width=2),
+            hovertemplate=name + "<br>%{x|%d %b %Y}: %{y:+.2f}%<extra></extra>",
+        ))
+    style.style_fig(fig, 300)
+    fig.update_layout(showlegend=True, legend=dict(orientation="h", y=1.12, x=0))
+    return fig
+
+
 def line_chart(series: pd.Series, title: str):
     fig = go.Figure(go.Scatter(
         x=series.index, y=series.values, mode="lines",
@@ -325,15 +415,172 @@ def list_memos():
 # ---------------------------------------------------------------
 # Pages
 # ---------------------------------------------------------------
+# ----- Dashboard widgets: name -> (is_wide, draw function) -----
+def w_growth(trades, s):
+    st.plotly_chart(equity_chart(s), width="stretch")
+
+
+def w_net_daily(trades, s):
+    st.plotly_chart(net_daily_chart(trades), width="stretch")
+
+
+def w_win_rate(trades, s):
+    st.plotly_chart(donut_chart(s), width="stretch")
+    st.caption(f"Average win {s['avg_win']:+.2f}%  |  Average loss {s['avg_loss']:+.2f}%")
+
+
+def w_profit_factor(trades, s):
+    st.plotly_chart(gauge_chart(s), width="stretch")
+    if s["profit_factor"] is None:
+        st.caption("No losing trades yet, so profit factor can't be calculated.")
+    else:
+        st.caption("Above 1 means winners outweigh losers.")
+
+
+def w_score(trades, s):
+    scores, overall = discipline_score(trades, s)
+    st.plotly_chart(radar_chart(scores), width="stretch")
+    st.caption(f"Discipline score: {overall:.0f} out of 100. This is my own blend "
+               "of six habits, not an industry standard.")
+
+
+def w_calendar(trades, s):
+    months = sorted({(d.year, d.month) for d in trades["date"]}, reverse=True)
+    pick = st.selectbox(
+        "Month", months, label_visibility="collapsed", key="cal_month",
+        format_func=lambda ym: f"{calendar.month_name[ym[1]]} {ym[0]}",
+    )
+    st.plotly_chart(calendar_chart(trades, pick[0], pick[1]), width="stretch")
+
+
+def w_instrument(trades, s):
+    st.plotly_chart(instrument_chart(trades), width="stretch")
+
+
+def w_cumulative(trades, s):
+    st.plotly_chart(cumulative_instrument_chart(trades), width="stretch")
+    st.caption("Running total of trade results for each instrument.")
+
+
+def w_drawdown(trades, s):
+    st.plotly_chart(drawdown_chart(s), width="stretch")
+
+
+def w_r_dist(trades, s):
+    st.plotly_chart(r_distribution_chart(trades), width="stretch")
+
+
+def w_recent(trades, s):
+    recent = s["trades_df"].iloc[::-1].head(10)[
+        ["date", "instrument", "direction", "r_multiple", "result_pct", "notes"]
+    ].copy()
+    recent["date"] = recent["date"].dt.strftime("%d %b %Y")
+
+    def colour(v):
+        if pd.isna(v) or v == 0:
+            return ""
+        return f"color: {style.GREEN}" if v > 0 else f"color: {style.RED}"
+
+    styled = recent.style.map(colour, subset=["r_multiple", "result_pct"]).format(
+        {"r_multiple": "{:+.2f}R", "result_pct": "{:+.2f}%"}
+    )
+    st.dataframe(styled, width="stretch", hide_index=True)
+
+
+WIDGETS = {
+    "Account growth": (True, w_growth),
+    "Net daily P&L": (True, w_net_daily),
+    "Win rate": (False, w_win_rate),
+    "Profit factor": (False, w_profit_factor),
+    "Discipline score": (False, w_score),
+    "Daily results calendar": (False, w_calendar),
+    "Return by instrument": (False, w_instrument),
+    "Cumulative return by instrument": (False, w_cumulative),
+    "Drawdown": (False, w_drawdown),
+    "R-result distribution": (False, w_r_dist),
+    "Recent trades": (True, w_recent),
+}
+DEFAULT_WIDGETS = [
+    "Account growth", "Win rate", "Profit factor", "Net daily P&L",
+    "Discipline score", "Daily results calendar", "Return by instrument",
+    "Drawdown", "Recent trades",
+]
+
+
+def load_widget_choice() -> list:
+    if SETTINGS.exists():
+        try:
+            saved = json.loads(SETTINGS.read_text(encoding="utf-8")).get("widgets", [])
+            valid = [w for w in saved if w in WIDGETS]
+            if valid:
+                return valid
+        except (ValueError, OSError):
+            pass
+    return DEFAULT_WIDGETS
+
+
+def draw_widget(name, trades, s):
+    with st.container(border=True):
+        style.card_title(name)
+        WIDGETS[name][1](trades, s)
+
+
+def render_widgets(selected, trades, s):
+    """Wide widgets take a full row. Other widgets sit two to a row."""
+    pending = []
+
+    def flush():
+        if pending:
+            cols = st.columns(2)
+            for col, name in zip(cols, pending):
+                with col:
+                    draw_widget(name, trades, s)
+            pending.clear()
+
+    for name in selected:
+        if WIDGETS[name][0]:
+            flush()
+            draw_widget(name, trades, s)
+        else:
+            pending.append(name)
+            if len(pending) == 2:
+                flush()
+    flush()
+
+
+def onboarding_card():
+    """A short checklist for first-time users. Disappears when all steps are done."""
+    memos = list_memos()
+    steps = [
+        ("Save your first daily notes", "Daily Screen", DAILY_NOTES.exists()),
+        ("Write your first trade memo", "Memo Builder", len(memos) > 0),
+        ("Log your first trade", "Trade Log", not read_trades().empty),
+        ("Add a post-mortem to a memo", "Memo Builder",
+         any("## 7. Post-mortem" in m.read_text(encoding="utf-8") for m in memos)),
+    ]
+    if all(done for _, _, done in steps):
+        return
+    with st.container(border=True):
+        style.card_title("Get started")
+        st.caption("Four steps to your first complete trade record. Use the sidebar to open each page.")
+        for label, page, done in steps:
+            mark = "✅" if done else "⬜"
+            st.markdown(f"{mark} **{label}**  \n<span style='color:{style.MUTED}'>Page: {page}</span>",
+                        unsafe_allow_html=True)
+
+
 def page_dashboard():
-    style.page_header("Dashboard", "Your performance, risk and habits in one view.")
-    if st.session_state.get("demo", False):
+    style.page_header("Dashboard", "Your results first, then the detail behind them.")
+    demo = st.session_state.get("demo", False)
+    if demo:
         style.demo_banner()
+    else:
+        onboarding_card()
 
     all_trades = get_trades()
     if all_trades.empty:
         st.info("No trades yet. Log your first trade in the Trade Log page, "
-                "or turn on demo data in the sidebar to preview this dashboard.")
+                "or switch on demo data in the sidebar to preview this dashboard.")
         return
 
     f1, f2, _ = st.columns([1, 2, 2])
@@ -345,76 +592,32 @@ def page_dashboard():
         return
     s = trade_stats(trades)
 
-    pf = s["profit_factor"]
-    pf_text = f"{pf:.2f}" if pf is not None else "No losses"
-    cols = st.columns(5)
+    cols = st.columns(4)
     with cols[0]:
         style.kpi_card("Net return", f"{s['total_return']:+.2f}%",
                        f"{s['trades']} trades", "good" if s["total_return"] >= 0 else "bad")
     with cols[1]:
+        style.kpi_card("Average R", f"{s['avg_r']:+.2f}", "Result per unit of risk",
+                       "good" if s["avg_r"] >= 0 else "bad")
+    with cols[2]:
         style.kpi_card("Win rate", f"{s['win_rate']:.0f}%",
                        f"{s['wins']} wins, {s['losses']} losses")
-    with cols[2]:
-        style.kpi_card("Profit factor", pf_text, "Gross wins / gross losses",
-                       "good" if (pf is None or pf >= 1) else "bad")
     with cols[3]:
-        style.kpi_card("Average R", f"{s['avg_r']:+.2f}", "Average result per unit of risk",
-                       "good" if s["avg_r"] >= 0 else "bad")
-    with cols[4]:
-        dd_tone = "bad" if s["max_drawdown"] < -8 else "neutral"
-        style.kpi_card("Max drawdown", f"{s['max_drawdown']:.2f}%",
-                       "Limit: 8%", dd_tone)
-
+        style.kpi_card("Max drawdown", f"{s['max_drawdown']:.2f}%", "Limit: 8%",
+                       "bad" if s["max_drawdown"] < -8 else "neutral")
     st.write("")
-    left, right = st.columns([2.2, 1])
-    with left, st.container(border=True):
-        style.card_title("Account growth")
-        st.plotly_chart(equity_chart(s), width="stretch")
-    with right, st.container(border=True):
-        style.card_title("Win rate")
-        st.plotly_chart(donut_chart(s), width="stretch")
-        st.caption(f"Average win {s['avg_win']:+.2f}%  |  Average loss {s['avg_loss']:+.2f}%")
 
-    cal_col, inst_col = st.columns([1.6, 1])
-    with cal_col, st.container(border=True):
-        c1, c2 = st.columns([2, 1])
-        with c1:
-            style.card_title("Daily results")
-        latest = trades["date"].max()
-        months = sorted({(d.year, d.month) for d in trades["date"]}, reverse=True)
-        pick = c2.selectbox(
-            "Month", months, label_visibility="collapsed",
-            format_func=lambda ym: f"{calendar.month_name[ym[1]]} {ym[0]}",
+    with st.expander("Customize dashboard"):
+        chosen = st.multiselect(
+            "Widgets, shown in the order you pick them", list(WIDGETS),
+            default=load_widget_choice(), key="widget_choice",
         )
-        st.plotly_chart(calendar_chart(trades, pick[0], pick[1]), width="stretch")
-    with inst_col, st.container(border=True):
-        style.card_title("Return by instrument")
-        st.plotly_chart(instrument_chart(trades), width="stretch")
-
-    dd_col, r_col = st.columns(2)
-    with dd_col, st.container(border=True):
-        style.card_title("Drawdown")
-        st.plotly_chart(drawdown_chart(s), width="stretch")
-    with r_col, st.container(border=True):
-        style.card_title("Distribution of R results")
-        st.plotly_chart(r_distribution_chart(trades), width="stretch")
-
-    with st.container(border=True):
-        style.card_title("Recent trades")
-        recent = s["trades_df"].iloc[::-1].head(10)[
-            ["date", "instrument", "direction", "r_multiple", "result_pct", "notes"]
-        ].copy()
-        recent["date"] = recent["date"].dt.strftime("%d %b %Y")
-
-        def colour(v):
-            if pd.isna(v) or v == 0:
-                return ""
-            return f"color: {style.GREEN}" if v > 0 else f"color: {style.RED}"
-
-        styled = recent.style.map(colour, subset=["r_multiple", "result_pct"]).format(
-            {"r_multiple": "{:+.2f}R", "result_pct": "{:+.2f}%"}
-        )
-        st.dataframe(styled, width="stretch", hide_index=True)
+        if chosen and chosen != load_widget_choice():
+            SETTINGS.write_text(json.dumps({"widgets": chosen}), encoding="utf-8")
+    if not chosen:
+        st.info("Pick at least one widget in Customize dashboard.")
+        return
+    render_widgets(chosen, trades, s)
 
 
 def page_daily_screen():

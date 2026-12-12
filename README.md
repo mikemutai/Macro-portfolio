@@ -9,7 +9,8 @@ your own record on GitHub.
 > not financial advice. Trading involves risk of loss.
 
 ## What it does
-- **Dashboard:** a dark, TradeZella-style view of your trading: net return, win rate, profit factor, average R, max drawdown, an account growth curve, a daily results calendar, return by instrument, drawdown and R-distribution charts, and your recent trades. Filter by period and instrument.
+- **Dashboard:** your results first, then the detail. Four headline numbers sit at the top (net return, average R, win rate, max drawdown). Below them are widgets you can choose and reorder: account growth, net daily P&L bars, a win-rate ring, a profit factor gauge, a discipline score radar, a daily results calendar, return by instrument, a cumulative comparison across instruments, drawdown, R-result distribution and recent trades. Your layout is remembered.
+- **Get started checklist:** a short guide on the dashboard for first-time users. It disappears once you have saved notes, a memo, a trade and a post-mortem.
 - **Daily Screen:** 10Y TIPS real yield, 2Y/10Y Treasuries, S&P 500, gold futures and the dollar index as cards and charts, plus notes for FedWatch odds and COT positioning.
 - **Memo Builder:** a guided form that saves a trade memo (thesis, what is priced in, cross-asset check, trade plan, invalidation) and lets you add a post-mortem after the event.
 - **Trade Log:** records each trade and calculates its R-multiple (profit divided by the amount risked).
