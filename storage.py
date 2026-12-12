@@ -133,11 +133,11 @@ class SupabaseStore:
 
     def __init__(self, url: str, key: str):
         self.base = url.rstrip("/") + "/rest/v1"
-        self.headers = {
-            "apikey": key,
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-        }
+        self.headers = {"apikey": key, "Content-Type": "application/json"}
+        # Older "service_role" keys are JWTs (start with "eyJ") and are also sent as a
+        # Bearer token. Newer "secret" keys (start with "sb_secret_") go in apikey only.
+        if not key.startswith("sb_"):
+            self.headers["Authorization"] = f"Bearer {key}"
 
     def _call(self, method, table, params=None, body=None, prefer=None):
         headers = dict(self.headers)

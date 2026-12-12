@@ -35,7 +35,7 @@ By default the app saves to files on your computer. Streamlit's free hosting era
 
 1. **Create a Supabase project** at supabase.com (free plan). Choose any name and region.
 2. **Create the tables:** in Supabase open **SQL Editor > New query**, paste the contents of `supabase_setup.sql`, and click **Run**.
-3. **Copy your keys:** open **Project Settings > API**. Copy the **Project URL** and the **service_role** secret key. Keep the key private.
+3. **Copy your keys:** open **Project Settings > API**. Copy the **Project URL** and the **secret** key (or the legacy **service_role** key). Never use the publishable/anon key. Keep the secret key private.
 4. **Deploy:** at share.streamlit.io choose **New app**, pick your GitHub repo, and set the main file to `app.py`.
 5. **Add secrets:** in the app's **Settings > Secrets**, paste the following with your own values (see `.streamlit/secrets.toml.example`):
    ```
@@ -43,7 +43,7 @@ By default the app saves to files on your computer. Streamlit's free hosting era
 
    [supabase]
    url = "https://YOUR-PROJECT-ID.supabase.co"
-   key = "YOUR-SERVICE-ROLE-KEY"
+   key = "YOUR-SECRET-KEY"
    ```
 6. Open your app. Visitors see a read-only view (Dashboard, Daily Screen, Portfolio). Open **Owner login** in the sidebar and enter your password to add memos and trades.
 
