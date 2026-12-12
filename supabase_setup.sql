@@ -40,3 +40,11 @@ alter table trades enable row level security;
 alter table memos enable row level security;
 alter table daily_notes enable row level security;
 alter table settings enable row level security;
+
+-- Newer Supabase projects don't automatically give the app's secret key access to new tables.
+-- These lines grant it (only the secret "service_role" key, never the public key).
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+alter default privileges in schema public grant all on tables to service_role;
+alter default privileges in schema public grant all on sequences to service_role;

@@ -527,27 +527,38 @@ def is_owner() -> bool:
 
 @st.cache_data(ttl=60)
 def onboarding_status(store_name: str) -> list:
-    """Which first-run steps are done. Cleared whenever you save something."""
+    """First-run steps as (label, page, hint, done). Cleared whenever you save something."""
     return [
-        ("Save your first daily notes", "Daily Screen", not store.read_notes().empty),
-        ("Write your first trade memo", "Memo Builder", len(store.memo_names()) > 0),
-        ("Log your first trade", "Trade Log", not store.read_trades().empty),
-        ("Add a post-mortem to a memo", "Memo Builder", store.has_postmortem()),
+        ("Save your first daily notes", "Daily Screen",
+         "Record the FedWatch odds and your read of the market.", not store.read_notes().empty),
+        ("Write your first trade memo", "Memo Builder",
+         "Put your thesis in writing before the next big event.", len(store.memo_names()) > 0),
+        ("Log your first trade", "Trade Log",
+         "Enter entry, stop and exit to get your first R-multiple.", not store.read_trades().empty),
+        ("Add a post-mortem to a memo", "Memo Builder",
+         "Review what happened, even if you were wrong.", store.has_postmortem()),
     ]
+
+
+def go_to(page: str):
+    """Button callback: jump to another page in the sidebar."""
+    st.session_state["nav"] = page
 
 
 def onboarding_card():
     """A short checklist for first-time users. Disappears when all steps are done."""
     steps = onboarding_status(store.name)
-    if all(done for _, _, done in steps):
+    if all(done for _, _, _, done in steps):
         return
     with st.container(border=True):
         style.card_title("Get started")
-        st.caption("Four steps to your first complete trade record. Use the sidebar to open each page.")
-        for label, page, done in steps:
-            mark = "✅" if done else "⬜"
-            st.markdown(f"{mark} **{label}**  \n<span style='color:{style.MUTED}'>Page: {page}</span>",
-                        unsafe_allow_html=True)
+        st.caption("Four steps to your first complete trade record.")
+        st.markdown(style.checklist_html([(l, h, d) for l, _, h, d in steps]),
+                    unsafe_allow_html=True)
+        nxt = next(((l, p) for l, p, _, d in steps if not d), None)
+        if nxt:
+            st.button(f"{nxt[0]}  →", key="next_step", type="primary",
+                      on_click=go_to, args=(nxt[1],))
 
 
 def page_dashboard():
@@ -837,17 +848,29 @@ def sidebar_login():
                     st.error("Wrong password.")
 
 
-st.sidebar.markdown("### 📈 Macro Journal")
+ICONS = {"Dashboard": "📊", "Daily Screen": "🌍", "Memo Builder": "📝",
+         "Trade Log": "📒", "Portfolio": "🗂️"}
+
+style.sidebar_brand()
 owner = is_owner()
 visible_pages = [p for p in PAGES if owner or p not in OWNER_ONLY]
-choice = st.sidebar.radio("Navigate", visible_pages, label_visibility="collapsed")
+if st.session_state.get("nav") not in visible_pages:
+    st.session_state["nav"] = visible_pages[0]
+choice = st.sidebar.radio(
+    "Navigate", visible_pages, key="nav", label_visibility="collapsed",
+    format_func=lambda p: f"{ICONS.get(p, '•')}  {p}",
+)
 st.sidebar.divider()
 if owner:
     st.sidebar.toggle("Preview with demo data", key="demo")
 else:
     st.session_state["demo"] = False
 sidebar_login()
-st.sidebar.caption(f"Data stored in: {store.name}")
+if owner:
+    role = "Signed in as owner" if storage.password_is_set() else "Owner mode (running locally)"
+else:
+    role = "Viewing as visitor"
+style.sidebar_status(role, store.name, owner)
 
 try:
     PAGES[choice]()
