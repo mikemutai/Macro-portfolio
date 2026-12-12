@@ -1,0 +1,47 @@
+# Macro Journal
+
+A free, beginner-friendly Streamlit app for discretionary macro traders to
+run a daily cross-asset screen, write pre-event trade memos, and keep a
+risk-tracked trade log. Everything is saved as plain files, so you can put
+your own record on GitHub.
+
+> **Disclaimer:** This project is for education and journaling only. It is
+> not financial advice. Trading involves risk of loss.
+
+## What it does
+- **Dashboard:** a dark, TradeZella-style view of your trading: net return, win rate, profit factor, average R, max drawdown, an account growth curve, a daily results calendar, return by instrument, drawdown and R-distribution charts, and your recent trades. Filter by period and instrument.
+- **Daily Screen:** 10Y TIPS real yield, 2Y/10Y Treasuries, S&P 500, gold futures and the dollar index as cards and charts, plus notes for FedWatch odds and COT positioning.
+- **Memo Builder:** a guided form that saves a trade memo (thesis, what is priced in, cross-asset check, trade plan, invalidation) and lets you add a post-mortem after the event.
+- **Trade Log:** records each trade and calculates its R-multiple (profit divided by the amount risked).
+- **Portfolio:** a clean public-facing page with your key stats and all your memos.
+
+Want to see the dashboard before you have any trades? Switch on **Preview with demo data** in the sidebar. The demo numbers are made up and are never saved.
+
+## How to use it (step by step)
+1. Install [Python](https://www.python.org/downloads/) (3.9 or newer).
+2. Click **Use this template** or **Fork** on GitHub to get your own copy, then download it.
+3. Open a terminal in the project folder and run:
+   ```
+   pip install -r requirements.txt
+   streamlit run app.py
+   ```
+4. Your browser opens the app. Start in **Daily Screen**, then write your first memo before the next major event (FOMC, CPI, NFP).
+5. After the event, add a post-mortem. Log the trade in **Trade Log**.
+6. Save your work to GitHub: `git add .`, `git commit -m "Add memo"`, `git push`.
+
+## Your data stays yours
+Memos are saved in `memos/` and trades in `data/trade_log.csv`. Run the app
+locally so your files stay on your own computer. If you host it publicly
+(for example on Streamlit Community Cloud), saved files are shared between
+visitors and are erased when the app restarts, so only use hosting to
+display your work.
+
+## Change the look
+Colours live in `style.py` and `.streamlit/config.toml`. Change a hex code there and the whole app updates.
+
+## Data sources
+- FRED (Federal Reserve Bank of St. Louis): yields and S&P 500
+- Yahoo Finance via `yfinance`: gold futures and the dollar index (personal use)
+
+## License
+MIT. See the `LICENSE` file.
