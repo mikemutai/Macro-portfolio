@@ -9,7 +9,6 @@ can be committed to GitHub.
 
 import calendar
 import io
-import json
 from datetime import date
 from pathlib import Path
 
@@ -19,22 +18,12 @@ import plotly.graph_objects as go
 import requests
 import streamlit as st
 
+import storage
 import style
 
 BASE = Path(__file__).parent
-MEMO_DIR = BASE / "memos"
-DATA_DIR = BASE / "data"
-MEMO_DIR.mkdir(exist_ok=True)
-DATA_DIR.mkdir(exist_ok=True)
-
-TRADE_LOG = DATA_DIR / "trade_log.csv"
-DAILY_NOTES = DATA_DIR / "daily_notes.csv"
-SETTINGS = DATA_DIR / "dashboard.json"
-
-TRADE_COLUMNS = [
-    "date", "instrument", "direction", "entry", "stop", "exit",
-    "risk_pct", "r_multiple", "result_pct", "memo", "notes",
-]
+store = storage.get_store(str(BASE))
+TRADE_COLUMNS = storage.TRADE_COLUMNS
 
 st.set_page_config(page_title="Macro Journal", page_icon="📈", layout="wide")
 style.inject_css()
@@ -92,14 +81,7 @@ def get_series(name: str, start: str):
 # Trade data and statistics
 # ---------------------------------------------------------------
 def read_trades() -> pd.DataFrame:
-    if TRADE_LOG.exists():
-        df = pd.read_csv(TRADE_LOG)
-    else:
-        df = pd.DataFrame(columns=TRADE_COLUMNS)
-    df["date"] = pd.to_datetime(df["date"])
-    for col in ["entry", "stop", "exit", "risk_pct", "r_multiple", "result_pct"]:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-    return df
+    return store.read_trades()
 
 
 def demo_trades() -> pd.DataFrame:
@@ -405,11 +387,8 @@ def build_memo(f: dict) -> str:
 """
 
 
-def list_memos():
-    return sorted(
-        [p for p in MEMO_DIR.glob("*.md") if not p.name.startswith("EXAMPLE")],
-        reverse=True,
-    )
+def list_memos() -> list:
+    return store.memo_names()
 
 
 # ---------------------------------------------------------------
@@ -508,15 +487,9 @@ DEFAULT_WIDGETS = [
 
 
 def load_widget_choice() -> list:
-    if SETTINGS.exists():
-        try:
-            saved = json.loads(SETTINGS.read_text(encoding="utf-8")).get("widgets", [])
-            valid = [w for w in saved if w in WIDGETS]
-            if valid:
-                return valid
-        except (ValueError, OSError):
-            pass
-    return DEFAULT_WIDGETS
+    saved = store.get_widgets() or []
+    valid = [w for w in saved if w in WIDGETS]
+    return valid or DEFAULT_WIDGETS
 
 
 def draw_widget(name, trades, s):
@@ -548,16 +521,24 @@ def render_widgets(selected, trades, s):
     flush()
 
 
+def is_owner() -> bool:
+    return storage.is_owner(store)
+
+
+@st.cache_data(ttl=60)
+def onboarding_status(store_name: str) -> list:
+    """Which first-run steps are done. Cleared whenever you save something."""
+    return [
+        ("Save your first daily notes", "Daily Screen", not store.read_notes().empty),
+        ("Write your first trade memo", "Memo Builder", len(store.memo_names()) > 0),
+        ("Log your first trade", "Trade Log", not store.read_trades().empty),
+        ("Add a post-mortem to a memo", "Memo Builder", store.has_postmortem()),
+    ]
+
+
 def onboarding_card():
     """A short checklist for first-time users. Disappears when all steps are done."""
-    memos = list_memos()
-    steps = [
-        ("Save your first daily notes", "Daily Screen", DAILY_NOTES.exists()),
-        ("Write your first trade memo", "Memo Builder", len(memos) > 0),
-        ("Log your first trade", "Trade Log", not read_trades().empty),
-        ("Add a post-mortem to a memo", "Memo Builder",
-         any("## 7. Post-mortem" in m.read_text(encoding="utf-8") for m in memos)),
-    ]
+    steps = onboarding_status(store.name)
     if all(done for _, _, done in steps):
         return
     with st.container(border=True):
@@ -574,7 +555,7 @@ def page_dashboard():
     demo = st.session_state.get("demo", False)
     if demo:
         style.demo_banner()
-    else:
+    elif is_owner():
         onboarding_card()
 
     all_trades = get_trades()
@@ -608,12 +589,18 @@ def page_dashboard():
     st.write("")
 
     with st.expander("Customize dashboard"):
+        if "widgets_saved" not in st.session_state:
+            st.session_state["widgets_saved"] = load_widget_choice()
+        saved = st.session_state["widgets_saved"]
         chosen = st.multiselect(
             "Widgets, shown in the order you pick them", list(WIDGETS),
-            default=load_widget_choice(), key="widget_choice",
+            default=saved, key="widget_choice",
         )
-        if chosen and chosen != load_widget_choice():
-            SETTINGS.write_text(json.dumps({"widgets": chosen}), encoding="utf-8")
+        if is_owner() and chosen and chosen != saved:
+            store.set_widgets(chosen)
+            st.session_state["widgets_saved"] = chosen
+        elif not is_owner():
+            st.caption("Your changes apply to this visit only.")
     if not chosen:
         st.info("Pick at least one widget in Customize dashboard.")
         return
@@ -650,6 +637,8 @@ def page_daily_screen():
                 style.card_title(name)
                 st.plotly_chart(line_chart(series, name), width="stretch")
 
+    if not is_owner():
+        return
     with st.container(border=True):
         style.card_title("Today's notes")
         with st.form("daily_notes"):
@@ -657,21 +646,21 @@ def page_daily_screen():
             cot = st.text_input("COT: are leveraged funds crowded long or short gold?")
             view = st.text_area("One-line read: do the drivers agree with my thesis?")
             if st.form_submit_button("Save today's notes", type="primary"):
-                row = pd.DataFrame(
-                    [{"date": str(date.today()), "fedwatch": fedwatch, "cot": cot, "view": view}]
-                )
-                if DAILY_NOTES.exists():
-                    row = pd.concat([pd.read_csv(DAILY_NOTES), row], ignore_index=True)
-                row.to_csv(DAILY_NOTES, index=False)
+                store.add_note({"date": str(date.today()), "fedwatch": fedwatch,
+                                "cot": cot, "view": view})
+                onboarding_status.clear()
                 st.success("Saved.")
-        if DAILY_NOTES.exists():
-            st.dataframe(pd.read_csv(DAILY_NOTES).iloc[::-1],
-                         width="stretch", hide_index=True)
+        notes = store.read_notes()
+        if not notes.empty:
+            st.dataframe(notes.iloc[::-1], width="stretch", hide_index=True)
 
 
 def page_memo_builder():
     style.page_header("Memo Builder",
                       "Write your idea before the event. Review it after.")
+    if not is_owner():
+        st.warning("Only the owner can edit memos.")
+        return
     tab_new, tab_post = st.tabs(["Write a new memo", "Add a post-mortem"])
 
     with tab_new:
@@ -711,32 +700,37 @@ def page_memo_builder():
                     why_instrument=why_instrument, wrong_if=wrong_if,
                 )
                 safe = instrument.replace("/", "").replace(" ", "").lower()
-                path = MEMO_DIR / f"{memo_date}-{safe}.md"
-                path.write_text(build_memo(fields), encoding="utf-8")
-                st.success(f"Saved {path.name}")
+                name = f"{memo_date}-{safe}.md"
+                store.save_memo(name, build_memo(fields))
+                onboarding_status.clear()
+                st.success(f"Saved {name}")
 
     with tab_post:
-        memos = list_memos()
-        if not memos:
+        names = store.memo_names()
+        if not names:
             st.info("No memos yet. Write your first one in the other tab.")
         else:
-            pick = st.selectbox("Memo", memos, format_func=lambda p: p.name)
+            pick = st.selectbox("Memo", names)
+            text = store.read_memo(pick)
             with st.container(border=True):
-                st.markdown(pick.read_text(encoding="utf-8"))
+                st.markdown(text)
             result = st.text_area(
                 "What happened, and what did I learn? (3 sentences is enough)"
             )
             if st.button("Add post-mortem", type="primary") and result.strip():
-                text = pick.read_text(encoding="utf-8")
-                if "## 7. Post-mortem" in text:
+                if storage.POSTMORTEM_MARK in text:
                     st.error("This memo already has a post-mortem.")
                 else:
-                    pick.write_text(text + f"\n## 7. Post-mortem\n{result}\n", encoding="utf-8")
+                    store.save_memo(pick, text + f"\n{storage.POSTMORTEM_MARK}\n{result}\n")
+                    onboarding_status.clear()
                     st.success("Post-mortem added.")
 
 
 def page_trade_log():
     style.page_header("Trade Log", "Log every trade, including the losers.")
+    if not is_owner():
+        st.warning("Only the owner can edit the trade log.")
+        return
     if st.session_state.get("demo", False):
         style.demo_banner()
         st.info("Turn off demo data in the sidebar to log real trades.")
@@ -753,23 +747,23 @@ def page_trade_log():
             stop = c5.number_input("Stop-loss", value=0.0, format="%.2f")
             exit_price = c6.number_input("Exit", value=0.0, format="%.2f")
             risk_pct = c7.number_input("Risk % of account", 0.1, 5.0, 0.5, 0.1)
-            memo_link = st.text_input("Linked memo file name (optional)")
+            memo_choice = st.selectbox("Linked memo (optional)", ["None"] + store.memo_names())
             notes = st.text_input("Notes")
             if st.form_submit_button("Add trade", type="primary"):
                 if entry == stop:
                     st.error("Entry and stop-loss can't be the same.")
                 else:
                     r = calc_r_multiple(entry, stop, exit_price)
-                    row = pd.DataFrame([{
+                    store.add_trade({
                         "date": str(t_date), "instrument": instrument,
-                        "direction": direction, "entry": entry, "stop": stop,
-                        "exit": exit_price, "risk_pct": risk_pct,
-                        "r_multiple": round(r, 2), "result_pct": round(r * risk_pct, 3),
-                        "memo": memo_link, "notes": notes,
-                    }])
-                    existing = read_trades()
-                    existing["date"] = existing["date"].dt.strftime("%Y-%m-%d")
-                    pd.concat([existing, row], ignore_index=True).to_csv(TRADE_LOG, index=False)
+                        "direction": direction, "entry": float(entry), "stop": float(stop),
+                        "exit": float(exit_price), "risk_pct": float(risk_pct),
+                        "r_multiple": round(float(r), 2),
+                        "result_pct": round(float(r * risk_pct), 3),
+                        "memo": "" if memo_choice == "None" else memo_choice,
+                        "notes": notes,
+                    })
+                    onboarding_status.clear()
                     st.success(f"Added: {r:+.2f}R ({r * risk_pct:+.2f}% of account).")
 
     trades = read_trades()
@@ -782,9 +776,8 @@ def page_trade_log():
         view["date"] = view["date"].dt.strftime("%d %b %Y")
         st.dataframe(view, width="stretch", hide_index=True)
         if st.button("Delete the most recent trade"):
-            trades = trades.iloc[:-1].copy()
-            trades["date"] = trades["date"].dt.strftime("%Y-%m-%d")
-            trades.to_csv(TRADE_LOG, index=False)
+            store.delete_last_trade()
+            onboarding_status.clear()
             st.rerun()
 
 
@@ -796,7 +789,6 @@ def page_portfolio():
     trades = get_trades()
     if not trades.empty:
         s = trade_stats(trades)
-        pf = s["profit_factor"]
         cols = st.columns(4)
         with cols[0]:
             style.kpi_card("Trades", str(s["trades"]))
@@ -807,12 +799,12 @@ def page_portfolio():
         with cols[3]:
             style.kpi_card("Max drawdown", f"{s['max_drawdown']:.2f}%")
         st.write("")
-    memos = list_memos()
+    memos = store.all_memos()
     if not memos:
-        st.info("No memos yet. Write your first one in the Memo Builder.")
-    for memo in memos:
-        with st.expander(memo.stem):
-            st.markdown(memo.read_text(encoding="utf-8"))
+        st.info("No memos yet." + (" Write your first one in the Memo Builder." if is_owner() else ""))
+    for name, content in memos:
+        with st.expander(name.removesuffix(".md")):
+            st.markdown(content)
 
 
 PAGES = {
@@ -822,9 +814,44 @@ PAGES = {
     "Trade Log": page_trade_log,
     "Portfolio": page_portfolio,
 }
+OWNER_ONLY = {"Memo Builder", "Trade Log"}
+
+
+def sidebar_login():
+    """Password box for the hosted app. Hidden when running locally."""
+    if not storage.password_is_set():
+        if store.hosted:
+            st.sidebar.warning("Editing is locked. Add owner_password to this app's secrets to unlock it.")
+        return
+    if is_owner():
+        if st.sidebar.button("Log out"):
+            storage.log_out()
+            st.rerun()
+    else:
+        with st.sidebar.expander("Owner login"):
+            entered = st.text_input("Password", type="password", key="owner_pw")
+            if st.button("Unlock editing"):
+                if storage.try_unlock(entered):
+                    st.rerun()
+                else:
+                    st.error("Wrong password.")
+
 
 st.sidebar.markdown("### 📈 Macro Journal")
-choice = st.sidebar.radio("Navigate", list(PAGES), label_visibility="collapsed")
+owner = is_owner()
+visible_pages = [p for p in PAGES if owner or p not in OWNER_ONLY]
+choice = st.sidebar.radio("Navigate", visible_pages, label_visibility="collapsed")
 st.sidebar.divider()
-st.sidebar.toggle("Preview with demo data", key="demo")
-PAGES[choice]()
+if owner:
+    st.sidebar.toggle("Preview with demo data", key="demo")
+else:
+    st.session_state["demo"] = False
+sidebar_login()
+st.sidebar.caption(f"Data stored in: {store.name}")
+
+try:
+    PAGES[choice]()
+except storage.StorageError as err:
+    st.error(str(err))
+    st.info("Check the Supabase URL and key in your app's secrets, and that you ran "
+            "supabase_setup.sql in the Supabase SQL editor.")

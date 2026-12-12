@@ -30,12 +30,28 @@ Want to see the dashboard before you have any trades? Switch on **Preview with d
 5. After the event, add a post-mortem. Log the trade in **Trade Log**.
 6. Save your work to GitHub: `git add .`, `git commit -m "Add memo"`, `git push`.
 
-## Your data stays yours
-Memos are saved in `memos/` and trades in `data/trade_log.csv`. Run the app
-locally so your files stay on your own computer. If you host it publicly
-(for example on Streamlit Community Cloud), saved files are shared between
-visitors and are erased when the app restarts, so only use hosting to
-display your work.
+## Hosting it online with saved data (Streamlit Community Cloud + Supabase)
+By default the app saves to files on your computer. Streamlit's free hosting erases files on restart, so for a hosted version the app can save to a free Supabase database instead.
+
+1. **Create a Supabase project** at supabase.com (free plan). Choose any name and region.
+2. **Create the tables:** in Supabase open **SQL Editor > New query**, paste the contents of `supabase_setup.sql`, and click **Run**.
+3. **Copy your keys:** open **Project Settings > API**. Copy the **Project URL** and the **service_role** secret key. Keep the key private.
+4. **Deploy:** at share.streamlit.io choose **New app**, pick your GitHub repo, and set the main file to `app.py`.
+5. **Add secrets:** in the app's **Settings > Secrets**, paste the following with your own values (see `.streamlit/secrets.toml.example`):
+   ```
+   owner_password = "choose-a-long-password"
+
+   [supabase]
+   url = "https://YOUR-PROJECT-ID.supabase.co"
+   key = "YOUR-SERVICE-ROLE-KEY"
+   ```
+6. Open your app. Visitors see a read-only view (Dashboard, Daily Screen, Portfolio). Open **Owner login** in the sidebar and enter your password to add memos and trades.
+
+If Supabase keys are set but `owner_password` is missing, the app stays locked for everyone, so strangers can never edit your data.
+
+## Where your data is saved
+Running locally: memos go in `memos/` and trades in `data/trade_log.csv`. These files only reach GitHub when you commit and push them, so keep your real record in your own personal repo, not a public template.
+Hosted with Supabase: everything is saved in your database and survives restarts.
 
 ## Change the look
 Colours live in `style.py` and `.streamlit/config.toml`. Change a hex code there and the whole app updates.
